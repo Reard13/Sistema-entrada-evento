@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Calendar, MapPin, Check, ArrowRight, Minus, Plus, ChevronDown } from 'lucide-react';
-import { ASIENTOS_NUMERADOS, EVENTO, ENTRADAS, INSTAGRAM_URL, METODOS_PAGO, TERMINOS } from '../config';
+import { ASIENTOS_NUMERADOS, EVENTO, ENTRADAS, INSTAGRAM_URL, MAX_ENTRADAS_POR_COMPRA, METODOS_PAGO, TERMINOS } from '../config';
 import { PackageType } from '../types';
 import { calcularMontos, Tasas } from '../utils/montos';
 import { formatBs } from '../utils/exchangeRate';
@@ -11,7 +11,6 @@ interface Props {
   // Sin asientos numerados: comprar una cantidad de entradas
   onBuyQuantity: (cantidad: number) => void;
   onOpenLookup: () => void;
-  disponibles: number;
   // true mientras la ventana de pago está abierta (el boleto vuelve a unirse al cerrarla)
   compraAbierta: boolean;
 }
@@ -105,7 +104,7 @@ function useTear(compraAbierta: boolean) {
       { duration: 560, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
     );
     window.setTimeout(then, 430);
-    // Si la ventana de pago no llegó a abrirse (p. ej. agotado), el talón vuelve
+    // Si la ventana de pago no llegó a abrirse, el talón vuelve
     window.setTimeout(() => {
       if (!abierta.current) restore();
     }, 1600);
@@ -114,11 +113,10 @@ function useTear(compraAbierta: boolean) {
   return { stubRef, bodyRef, tear };
 }
 
-export const HeroAndPackages: React.FC<Props> = ({ tasas, onSelectPackage, onBuyQuantity, onOpenLookup, disponibles, compraAbierta }) => {
+export const HeroAndPackages: React.FC<Props> = ({ tasas, onSelectPackage, onBuyQuantity, onOpenLookup, compraAbierta }) => {
   const { stubRef, bodyRef, tear } = useTear(compraAbierta);
   const [cantidad, setCantidad] = useState(1);
-  const maximo = Math.max(0, disponibles);
-  const cant = Math.max(1, Math.min(cantidad, maximo || 1));
+  const cant = cantidad;
   const { done, parts } = useCountdown(new Date(EVENTO.fechaISO).getTime());
   const precio = ENTRADAS.General.precio;
   const unitario = calcularMontos([{ pkg: 'General' }], tasas);
@@ -303,8 +301,6 @@ export const HeroAndPackages: React.FC<Props> = ({ tasas, onSelectPackage, onBuy
                   Elegir asientos
                   <ArrowRight className="w-5 h-5" />
                 </button>
-              ) : maximo === 0 ? (
-                <p className="min-h-[56px] rounded-full bg-gray-100 text-gray-500 font-semibold text-lg inline-flex items-center justify-center">Agotado</p>
               ) : (
                 <>
                   <div className="flex items-center justify-between gap-3">
@@ -325,15 +321,14 @@ export const HeroAndPackages: React.FC<Props> = ({ tasas, onSelectPackage, onBuy
                       <button
                         type="button"
                         aria-label="Una entrada más"
-                        disabled={cant >= maximo}
-                        onClick={() => setCantidad(Math.min(maximo, cant + 1))}
+                        disabled={cant >= MAX_ENTRADAS_POR_COMPRA}
+                        onClick={() => setCantidad(Math.min(MAX_ENTRADAS_POR_COMPRA, cant + 1))}
                         className="w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-crema text-marca-oscuro grid place-items-center cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Plus className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
-                  {disponibles <= 20 && <p className="-mt-2 text-right text-sm font-semibold text-marca">Quedan {disponibles} entradas</p>}
                   <div className="flex items-baseline justify-between pt-3 sm:pt-4 border-t border-[#ECE7DD]">
                     <span className="text-sm tracking-[0.16em] uppercase text-cafe">Total</span>
                     <span className="text-right">

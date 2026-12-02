@@ -14,9 +14,9 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { ASIENTOS_NUMERADOS, CAPACIDAD, ENTRADAS, METODOS_PAGO, PREFIJO_LOCALIZADOR, QR_GRUPO } from './src/config';
+import { ASIENTOS_NUMERADOS, ENTRADAS, MAX_ENTRADAS_POR_COMPRA, METODOS_PAGO, PREFIJO_LOCALIZADOR, QR_GRUPO } from './src/config';
 import { calcularMontos, Tasas } from './src/utils/montos';
-import { ASIENTOS_VALIDOS, entradasLibres } from './src/constants';
+import { ASIENTOS_VALIDOS } from './src/constants';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,6 +27,7 @@ dotenv.config({ path: [path.resolve(__dirname, '.env.local'), path.resolve(__dir
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
 fs.mkdirSync(DATA_DIR, { recursive: true });
 const RESERVAS_PATH = path.join(DATA_DIR, '.reservas.json');
+const SECUENCIA_ENTRADAS_PATH = path.join(DATA_DIR, '.secuencia-entradas.json');
 const INGRESOS_PATH = path.join(DATA_DIR, '.ingresos.json');
 const QR_SECRET_PATH = path.join(DATA_DIR, '.qr-secret');
 
@@ -204,6 +205,20 @@ async function startServer() {
 
   let reservas: Reserva[] = readJson(RESERVAS_PATH, []);
   const ingresos: Record<string, Ingreso> = readJson(INGRESOS_PATH, {});
+  let ultimoNumeroEntrada: number = ASIENTOS_NUMERADOS || !fs.existsSync(SECUENCIA_ENTRADAS_PATH)
+    ? 0
+    : JSON.parse(fs.readFileSync(SECUENCIA_ENTRADAS_PATH, 'utf-8'));
+  if (!Number.isSafeInteger(ultimoNumeroEntrada) || ultimoNumeroEntrada < 0) {
+    throw new Error('La secuencia de entradas no es válida.');
+  }
+  if (!ASIENTOS_NUMERADOS) {
+    const incluirEntrada = (id: string) => {
+      const numero = Number(/^N-(\d+)$/.exec(id)?.[1]);
+      if (Number.isSafeInteger(numero)) ultimoNumeroEntrada = Math.max(ultimoNumeroEntrada, numero);
+    };
+    reservas.forEach((r) => r.seats.forEach((s) => incluirEntrada(s.id)));
+    Object.values(ingresos).forEach((ingreso) => incluirEntrada(ingreso.seatId));
+  }
   const saveReservas = () => writeJson(RESERVAS_PATH, reservas);
   const saveIngresos = () => writeJson(INGRESOS_PATH, ingresos);
   const findReserva = (loc: unknown) => reservas.find((r) => normLoc(r.locatorCode) === normLoc(loc));
@@ -278,7 +293,7 @@ async function startServer() {
   });
 
   // ---------- Público ----------
-  app.get('/api/seats/blocked', (_req, res) => res.json({ success: true, seats: Array.from(takenSeats()) }));
+  app.get('/api/seats/blocked', (_req, res) => res.json({ success: true, seats: ASIENTOS_NUMERADOS ? Array.from(takenSeats()) : [] }));
 
   // rate = bolívares por € (cobro); usdRate = bolívares por $ (referencia)
   app.get('/api/bcv-rate', async (_req, res) => {
@@ -289,27 +304,17 @@ async function startServer() {
   // Nueva compra: el servidor calcula el precio, genera el localizador y verifica que los asientos sigan libres
   app.post('/api/reservations', async (req, res) => {
     const b = req.body || {};
-    // Sin asientos numerados el servidor asigna las primeras entradas libres (lo que mande el navegador solo cuenta como cantidad)
-    if (!ASIENTOS_NUMERADOS) {
-      const cantidad = Array.isArray(b.seats) ? b.seats.length : 0;
-      if (cantidad < 1) {
-        return res.status(400).json({ success: false, message: 'Elige al menos una entrada.' });
-      }
-      const libres = entradasLibres(takenSeats(), cantidad);
-      if (libres.length < cantidad) {
-        return res.status(409).json({
-          success: false,
-          code: 'sold_out',
-          message: libres.length ? `Solo quedan ${libres.length} entradas. Ajusta la cantidad.` : 'Las entradas se agotaron.',
-        });
-      }
-      b.seats = libres;
+    const solicitud = Array.isArray(b.seats) ? b.seats : [];
+    const cantidad = solicitud.length;
+    if (!ASIENTOS_NUMERADOS && (cantidad < 1 || cantidad > MAX_ENTRADAS_POR_COMPRA)) {
+      return res.status(400).json({ success: false, message: `Elige entre 1 y ${MAX_ENTRADAS_POR_COMPRA} entradas por compra.` });
     }
-    const seatIds: string[] = Array.isArray(b.seats) ? b.seats.map((s: any) => String(s?.id || '').toUpperCase()) : [];
-    const seats: Reserva['seats'] = (Array.isArray(b.seats) ? b.seats : []).map((s: any, i: number) => {
-      const [fila, num] = seatIds[i].split('-');
-      return { id: seatIds[i], fila, num: Number(num), pkg: 'General' } as Reserva['seats'][number];
-    });
+    const seatIds: string[] = ASIENTOS_NUMERADOS
+      ? solicitud.map((s: any) => String(s?.id || '').toUpperCase())
+      : [];
+    if (ASIENTOS_NUMERADOS && (!seatIds.length || new Set(seatIds).size !== seatIds.length || !seatIds.every((id) => ASIENTOS_VALIDOS.has(id)))) {
+      return res.status(400).json({ success: false, message: 'Asientos no válidos.' });
+    }
     const fullName = clip(b.buyer?.fullName, 80);
     // Teléfonos sin código de país: 584141234567 o +58 414-1234567 se guardan como 04141234567
     const localPhone = (v: unknown) => {
@@ -322,12 +327,18 @@ async function startServer() {
     // Método de pago: solo uno de los activos en config.ts (sin dato = Pago Móvil, como antes)
     const metodo = METODOS_PAGO.find((m) => m.activo && m.id === (b.paymentReport?.method || 'pagomovil'));
     if (!metodo) return res.status(400).json({ success: false, message: 'Elige un método de pago válido.' });
-    if (seats.length === 0 || seats.length > CAPACIDAD || new Set(seatIds).size !== seatIds.length || !seatIds.every((id) => ASIENTOS_VALIDOS.has(id))) {
-      return res.status(400).json({ success: false, message: 'Asientos no válidos.' });
-    }
     if (!fullName || phone.replace(/\D/g, '').length < 7 || reference.length < 4) {
       return res.status(400).json({ success: false, message: 'Faltan datos del comprador o del pago.' });
     }
+    // Tasa del euro: la del servidor; si no hay conexión, la que vio el comprador (dentro de un margen)
+    const clientEur = Number(b.bcvRate) || 0;
+    const clientUsd = Number(b.usdRate) || 0;
+    const serverTasas = await getTasas();
+    if (!serverTasas && !clientEur) {
+      return res.status(503).json({ success: false, message: 'No pudimos calcular el monto en este momento. Intenta de nuevo en unos minutos.' });
+    }
+    const eurRate = serverTasas && (!clientEur || Math.abs(clientEur - serverTasas.eur) / serverTasas.eur > 0.05) ? serverTasas.eur : clientEur;
+    const usdRate = serverTasas?.usd || clientUsd;
     // Una misma referencia de pago no puede reportarse en dos compras activas
     const soloDigitos = (v: string) => v.replace(/\D/g, '') || v.toUpperCase();
     const repetida = reservas.find(
@@ -340,26 +351,39 @@ async function startServer() {
     if (repetida) {
       return res.status(409).json({ success: false, message: 'Esa referencia de pago ya fue reportada. Si crees que es un error, escríbenos por WhatsApp.' });
     }
-    const taken = takenSeats();
-    const ocupados = seatIds.filter((id) => taken.has(id));
-    if (ocupados.length) {
-      return res.status(409).json({
-        success: false,
-        code: 'seats_taken',
-        takenSeats: ocupados,
-        message: `Estos asientos ya fueron tomados: ${ocupados.join(', ')}. Elige otros.`,
+    let seats: Reserva['seats'];
+    if (ASIENTOS_NUMERADOS) {
+      const taken = takenSeats();
+      const ocupados = seatIds.filter((id) => taken.has(id));
+      if (ocupados.length) {
+        return res.status(409).json({
+          success: false,
+          code: 'seats_taken',
+          takenSeats: ocupados,
+          message: `Estos asientos ya fueron tomados: ${ocupados.join(', ')}. Elige otros.`,
+        });
+      }
+      seats = seatIds.map((id) => {
+        const [fila, num] = id.split('-');
+        return { id, fila, num: Number(num), pkg: 'General' };
       });
+    } else {
+      // Guardar la secuencia antes de usar los números permite conservarla al borrar compras.
+      const siguiente = ultimoNumeroEntrada + cantidad;
+      try {
+        if (!Number.isSafeInteger(siguiente)) throw new Error('Se agotó el rango de numeración.');
+        fs.writeFileSync(`${SECUENCIA_ENTRADAS_PATH}.tmp`, JSON.stringify(siguiente), 'utf-8');
+        fs.renameSync(`${SECUENCIA_ENTRADAS_PATH}.tmp`, SECUENCIA_ENTRADAS_PATH);
+      } catch (err) {
+        console.error('No se pudo guardar la secuencia de entradas:', err);
+        return res.status(503).json({ success: false, message: 'No se pudieron asignar las entradas. Intenta de nuevo en unos minutos.' });
+      }
+      seats = Array.from({ length: cantidad }, (_, i) => {
+        const num = ultimoNumeroEntrada + i + 1;
+        return { id: `N-${num}`, fila: 'N', num, pkg: 'General' };
+      });
+      ultimoNumeroEntrada = siguiente;
     }
-
-    // Tasa del euro: la del servidor; si no hay conexión, la que vio el comprador (dentro de un margen)
-    const clientEur = Number(b.bcvRate) || 0;
-    const clientUsd = Number(b.usdRate) || 0;
-    const serverTasas = await getTasas();
-    if (!serverTasas && !clientEur) {
-      return res.status(503).json({ success: false, message: 'No pudimos calcular el monto en este momento. Intenta de nuevo en unos minutos.' });
-    }
-    const eurRate = serverTasas && (!clientEur || Math.abs(clientEur - serverTasas.eur) / serverTasas.eur > 0.05) ? serverTasas.eur : clientEur;
-    const usdRate = serverTasas?.usd || clientUsd;
     const montos = calcularMontos(seats, { eur: eurRate, usd: usdRate });
 
     let locatorCode = newLocator();

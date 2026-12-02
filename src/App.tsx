@@ -8,8 +8,7 @@ import { TicketLookupModal } from './components/TicketLookupModal';
 import { Footer } from './components/Footer';
 import { FloatingBuy } from './components/FloatingBuy';
 import { PackageType, SelectedSeat, ReservationData } from './types';
-import { ASIENTOS_NUMERADOS, CAPACIDAD, MINUTOS_RESERVA } from './config';
-import { entradasLibres } from './constants';
+import { ASIENTOS_NUMERADOS, MINUTOS_RESERVA } from './config';
 import { connectRealtime, fetchBlockedSeats, forgetTicket, lookupReservations, rememberedTicket, rememberTicket, RESERVAS_EVENT } from './utils/api';
 import { fetchLatestTasas, getInitialTasas } from './utils/exchangeRate';
 import { readSession } from './utils/adminSession';
@@ -66,6 +65,7 @@ export default function App() {
   // Asientos ocupados: al cargar, cada 10 s y con cada aviso en tiempo real
   useEffect(() => {
     connectRealtime();
+    if (!ASIENTOS_NUMERADOS) return;
     let alive = true;
     const refresh = () =>
       fetchBlockedSeats().then((seats) => {
@@ -115,12 +115,9 @@ export default function App() {
   };
   // Sin asientos numerados: se elige la cantidad y se pasa directo al pago
   const buyQuantity = (cantidad: number) => {
-    const libres = entradasLibres(blockedSeatIds, cantidad);
-    if (libres.length < cantidad) {
-      window.alert(libres.length ? `Solo quedan ${libres.length} entradas.` : 'Las entradas se agotaron.');
-      return;
-    }
-    setSelectedSeats(libres.map((s) => ({ ...s, pkg: 'General' as PackageType })));
+    setSelectedSeats(Array.from({ length: cantidad }, (_, i) => ({
+      id: `N-${i + 1}`, fila: 'N', num: i + 1, pkg: 'General',
+    })));
     setDrawerOpen(true);
   };
   const goHome = () => {
@@ -132,7 +129,9 @@ export default function App() {
     setSelectedSeats((prev) => (prev.some((s) => s.id === id) ? prev.filter((s) => s.id !== id) : [...prev, { id, fila, num, pkg: activePackage }]));
 
   const handleConfirmed = (r: ReservationData) => {
-    setBlockedSeatIds((prev) => Array.from(new Set([...prev, ...r.seats.map((s) => s.id)])));
+    if (ASIENTOS_NUMERADOS) {
+      setBlockedSeatIds((prev) => Array.from(new Set([...prev, ...r.seats.map((s) => s.id)])));
+    }
     rememberTicket(r.locatorCode.replace('#', ''));
     setTicket(r);
     setDrawerOpen(false);
@@ -163,7 +162,7 @@ export default function App() {
 
       <main className="flex-1">
         {view === 'home' ? (
-          <HeroAndPackages tasas={tasas} onSelectPackage={goToMap} onBuyQuantity={buyQuantity} onOpenLookup={() => setLookupOpen(true)} compraAbierta={drawerOpen} disponibles={CAPACIDAD - blockedSeatIds.length} />
+          <HeroAndPackages tasas={tasas} onSelectPackage={goToMap} onBuyQuantity={buyQuantity} onOpenLookup={() => setLookupOpen(true)} compraAbierta={drawerOpen} />
         ) : (
           <SeatMap
             selectedSeats={selectedSeats}

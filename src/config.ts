@@ -139,12 +139,11 @@ export const TASA_BCV_RESPALDO = 100;
 /**
  * Asientos numerados o entrada libre.
  *  true  = el comprador elige su asiento en el MAPA de abajo.
- *  false = no hay mapa: el comprador elige cuántas entradas quiere y cada una sale numerada
- *          (N° 1, N° 2…) hasta llegar a CAPACIDAD. El MAPA se ignora.
+ *  false = entrada libre sin cupo total. El servidor asigna un número a cada boleto.
  */
 export const ASIENTOS_NUMERADOS = false;
-// Entradas a la venta cuando no hay asientos numerados (aforo del lugar)
-export const CAPACIDAD = 150;
+// Límite por compra en entrada libre, independiente del total vendido.
+export const MAX_ENTRADAS_POR_COMPRA = 150;
 
 /**
  * Mapa de asientos (solo con ASIENTOS_NUMERADOS = true): secciones con sus filas.

@@ -11,3 +11,4 @@ dist/
 /.qr-secret
 *.tmp
 /data/
+/.secuencia-entradas.json

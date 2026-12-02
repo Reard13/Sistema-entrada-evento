@@ -24,7 +24,7 @@ Un aviso aparece cuando llega un pago nuevo mientras el panel está abierto.
 
 1. Cambia **`src/config.ts`**: nombre, fecha, lugar, precio, datos de pago, WhatsApp, colores, términos y `urlPublica` (la dirección pública).
    Los métodos de pago están en `METODOS_PAGO`. Cada uno tiene sus datos, su moneda y `activo` para mostrarlo u ocultarlo.
-   Si el lugar no tiene asientos numerados, `ASIENTOS_NUMERADOS = false` y `CAPACIDAD` es el aforo.
+   Si el lugar no tiene asientos numerados, usa `ASIENTOS_NUMERADOS = false` para vender sin cupo total. `MAX_ENTRADAS_POR_COMPRA` limita cada operación.
 2. Cambia las imágenes de `public/` (logos, título, portada) y de `public/icons/` (ícono y vista previa del enlace, 1200×630).
 3. Crea las claves en `.env.local` (local) o en Render (publicado). Mira `.env.example`.
 
